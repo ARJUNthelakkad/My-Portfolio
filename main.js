@@ -460,9 +460,122 @@ function initGithubWidget() {
   const repoCountEl = root.querySelector('[data-gh-repo-count]')
   const commitsList = root.querySelector('[data-gh-commits]')
   const commitCountEl = root.querySelector('[data-gh-commit-count]')
+  const langChartEl = root.querySelector('[data-gh-lang-chart]')
+  const langMetaEl = root.querySelector('[data-gh-lang-meta]')
+
+  let langChartModulePromise = null
+  function getLangChartModule() {
+    if (!langChartModulePromise) {
+      langChartModulePromise = import('/dist/github-lang-chart.js').catch((err) => {
+        console.warn('Language chart unavailable:', err)
+        return null
+      })
+    }
+    return langChartModulePromise
+  }
+
+  function formatLanguageBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return ''
+    if (bytes < 1024) return `${bytes} B`
+    const kb = bytes / 1024
+    if (kb < 1024) return `${kb.toFixed(1)} KB`
+    return `${(kb / 1024).toFixed(2)} MB`
+  }
+
+  async function renderLanguages(languages) {
+    const items = Array.isArray(languages) ? languages : []
+    if (langMetaEl) {
+      const totalBytes = items.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
+      const countText = `${items.length} ${items.length === 1 ? 'language' : 'languages'}`
+      const sizeText = totalBytes > 10 ? formatLanguageBytes(totalBytes) : ''
+      langMetaEl.textContent = sizeText ? `${countText} · ${sizeText}` : countText
+    }
+    if (!langChartEl) return
+    const mod = await getLangChartModule()
+    if (mod && typeof mod.renderLanguageChart === 'function') {
+      mod.renderLanguageChart(langChartEl, items)
+    } else {
+      langChartEl.textContent = ''
+      const fallback = document.createElement('p')
+      fallback.className = 'github-empty'
+      fallback.textContent = 'Language chart unavailable.'
+      langChartEl.appendChild(fallback)
+    }
+  }
 
   let activeYear = 'auto'
   let isLoading = false
+
+  const tooltip = document.createElement('div')
+  tooltip.className = 'gh-tooltip'
+  tooltip.id = 'gh-calendar-tooltip'
+  tooltip.setAttribute('role', 'tooltip')
+  tooltip.dataset.placement = 'top'
+  tooltip.dataset.visible = 'false'
+  tooltip.hidden = true
+
+  const tooltipCount = document.createElement('strong')
+  tooltipCount.className = 'gh-tooltip-count'
+  const tooltipDate = document.createElement('span')
+  tooltipDate.className = 'gh-tooltip-date'
+  tooltip.appendChild(tooltipCount)
+  tooltip.appendChild(tooltipDate)
+  document.body.appendChild(tooltip)
+
+  let activeCell = null
+
+  function hideTooltip() {
+    if (activeCell) {
+      activeCell.removeAttribute('aria-describedby')
+      activeCell = null
+    }
+    tooltip.dataset.visible = 'false'
+    tooltip.hidden = true
+  }
+
+  function showTooltip(cell, count, formattedDate) {
+    if (activeCell && activeCell !== cell) {
+      activeCell.removeAttribute('aria-describedby')
+    }
+    activeCell = cell
+    cell.setAttribute('aria-describedby', tooltip.id)
+
+    tooltipCount.textContent =
+      count === 0 ? 'No contributions' : `${count} ${count === 1 ? 'contribution' : 'contributions'}`
+    tooltipDate.textContent = `on ${formattedDate}`
+    tooltip.dataset.active = String(count > 0)
+    tooltip.hidden = false
+
+    const cellRect = cell.getBoundingClientRect()
+    const tipRect = tooltip.getBoundingClientRect()
+    const viewportMargin = 12
+    const gap = 9
+
+    const cellCenterX = cellRect.left + cellRect.width / 2
+    let left = cellCenterX - tipRect.width / 2
+    left = Math.max(viewportMargin, Math.min(left, window.innerWidth - tipRect.width - viewportMargin))
+
+    const placeBelow = cellRect.top < tipRect.height + 76
+    const top = placeBelow ? cellRect.bottom + gap : cellRect.top - tipRect.height - gap
+
+    const caretX = Math.max(12, Math.min(tipRect.width - 12, cellCenterX - left))
+
+    tooltip.dataset.placement = placeBelow ? 'bottom' : 'top'
+    tooltip.style.left = `${Math.round(left)}px`
+    tooltip.style.top = `${Math.round(top)}px`
+    tooltip.style.setProperty('--caret-x', `${Math.round(caretX)}px`)
+    tooltip.dataset.visible = 'true'
+  }
+
+  window.addEventListener('scroll', hideTooltip, { passive: true })
+  window.addEventListener('resize', hideTooltip)
+  calendarWrap?.addEventListener('scroll', hideTooltip, { passive: true })
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideTooltip()
+  })
+  document.addEventListener('pointerdown', (event) => {
+    if (activeCell && !event.target?.closest?.('.gh-cell')) hideTooltip()
+  })
 
   function setLoading(loading) {
     isLoading = loading
@@ -515,6 +628,7 @@ function initGithubWidget() {
 
   function renderCalendar(days, selectedYear, totalContributions) {
     if (!calendarWrap) return
+    hideTooltip()
     calendarWrap.textContent = ''
 
     const periodText = selectedYear === 'last' ? 'the last 12 months' : selectedYear
@@ -599,15 +713,27 @@ function initGithubWidget() {
 
       cell.setAttribute('aria-label', label)
 
-      const updateReadout = () => {
+      const inspectDay = () => {
         if (dayReadout) dayReadout.textContent = label
+        showTooltip(cell, count, formattedDate)
       }
-      cell.addEventListener('mouseenter', updateReadout)
-      cell.addEventListener('focus', updateReadout)
+      cell.addEventListener('mouseenter', inspectDay)
+      cell.addEventListener('focus', inspectDay)
+      cell.addEventListener('click', inspectDay)
+      cell.addEventListener('mouseleave', () => {
+        if (activeCell === cell) hideTooltip()
+      })
+      cell.addEventListener('blur', () => {
+        if (activeCell === cell) {
+          hideTooltip()
+          if (dayReadout) dayReadout.textContent = defaultReadout
+        }
+      })
       grid.appendChild(cell)
     })
 
     grid.addEventListener('mouseleave', () => {
+      hideTooltip()
       if (dayReadout) dayReadout.textContent = defaultReadout
     })
 
@@ -816,6 +942,7 @@ function initGithubWidget() {
       }
 
       renderCalendar(data.calendar, activeYear, Number(stats.contributions || 0))
+      renderLanguages(data.languages)
       renderRepositories(data.repositories)
       renderCommits(data.recentCommits)
 
@@ -834,6 +961,9 @@ function initGithubWidget() {
       if (summaryEl) summaryEl.textContent = 'GitHub data temporarily unavailable'
       if (calendarWrap && calendarWrap.querySelector('[data-gh-skeleton]')) {
         calendarWrap.textContent = ''
+      }
+      if (langChartEl && langChartEl.querySelector('.github-chart-skeleton')) {
+        langChartEl.textContent = ''
       }
       showNotice(message, 'Try again', () => loadActivity(activeYear === 'auto' ? 'auto' : activeYear, true))
     } finally {

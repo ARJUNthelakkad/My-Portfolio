@@ -195,19 +195,81 @@ async function loadGithubProfileAndRepos(username) {
 
   const reposList = Array.isArray(rawRepos) ? rawRepos : [];
 
-  const commitResults = await Promise.allSettled(
-    reposList.slice(0, 4).map(async (repo) => {
-      const repoName = typeof repo.name === 'string' ? repo.name : '';
-      if (!repoName) return { repoName: '', commits: [] };
-      const commits = await fetchGithubJson(
-        `/repos/${encodedUser}/${encodeURIComponent(repoName)}/commits?per_page=4`,
-      );
-      return {
-        repoName,
-        commits: Array.isArray(commits) ? commits : [],
-      };
-    }),
-  );
+  const [commitResults, languageResults] = await Promise.all([
+    Promise.allSettled(
+      reposList.slice(0, 4).map(async (repo) => {
+        const repoName = typeof repo.name === 'string' ? repo.name : '';
+        if (!repoName) return { repoName: '', commits: [] };
+        const commits = await fetchGithubJson(
+          `/repos/${encodedUser}/${encodeURIComponent(repoName)}/commits?per_page=4`,
+        );
+        return {
+          repoName,
+          commits: Array.isArray(commits) ? commits : [],
+        };
+      }),
+    ),
+    Promise.allSettled(
+      reposList.slice(0, 6).map(async (repo) => {
+        const repoName = typeof repo.name === 'string' ? repo.name : '';
+        if (!repoName) return { repoName: '', languages: {} };
+        const languages = await fetchGithubJson(
+          `/repos/${encodedUser}/${encodeURIComponent(repoName)}/languages`,
+        );
+        return {
+          repoName,
+          languages: languages && typeof languages === 'object' ? languages : {},
+        };
+      }),
+    ),
+  ]);
+
+  const languageMap = new Map();
+  let hasByteBreakdown = false;
+
+  for (const result of languageResults) {
+    if (result.status !== 'fulfilled') continue;
+    const entries = Object.entries(result.value.languages || {});
+    for (const [langName, rawBytes] of entries) {
+      const bytes = Number(rawBytes);
+      if (!langName || !Number.isFinite(bytes) || bytes <= 0) continue;
+      hasByteBreakdown = true;
+      const existing = languageMap.get(langName) || { name: langName, bytes: 0, repos: 0 };
+      existing.bytes += bytes;
+      existing.repos += 1;
+      languageMap.set(langName, existing);
+    }
+  }
+
+  if (!hasByteBreakdown) {
+    for (const repo of reposList) {
+      if (typeof repo.language !== 'string' || !repo.language) continue;
+      const existing = languageMap.get(repo.language) || { name: repo.language, bytes: 0, repos: 0 };
+      existing.bytes += 1;
+      existing.repos += 1;
+      languageMap.set(repo.language, existing);
+    }
+  }
+
+  const sortedLanguages = Array.from(languageMap.values()).sort((a, b) => b.bytes - a.bytes);
+  const totalLangBytes = sortedLanguages.reduce((sum, item) => sum + item.bytes, 0);
+  const topLanguages = sortedLanguages.slice(0, 6);
+  const remainingLanguages = sortedLanguages.slice(6);
+
+  if (remainingLanguages.length > 0) {
+    topLanguages.push({
+      name: 'Other',
+      bytes: remainingLanguages.reduce((sum, item) => sum + item.bytes, 0),
+      repos: remainingLanguages.reduce((sum, item) => sum + item.repos, 0),
+    });
+  }
+
+  const languages = topLanguages.map((item) => ({
+    name: item.name,
+    bytes: item.bytes,
+    repos: item.repos,
+    percent: totalLangBytes > 0 ? Number(((item.bytes / totalLangBytes) * 100).toFixed(1)) : 0,
+  }));
 
   const commitsByRepo = new Map();
   const recentCommits = [];
@@ -285,6 +347,7 @@ async function loadGithubProfileAndRepos(username) {
     },
     repositories,
     recentCommits: recentCommits.slice(0, 6),
+    languages,
     availableYears: buildAvailableYears(profile?.created_at),
   };
 }
@@ -366,6 +429,7 @@ app.get('/api/github', async (req, res) => {
         totalStars,
       },
       calendar: contributions.days,
+      languages: baseData.languages,
       repositories: baseData.repositories,
       recentCommits: baseData.recentCommits,
       fetchedAt: new Date(now).toISOString(),
@@ -390,6 +454,10 @@ app.get('/api/github', async (req, res) => {
 });
 
 app.use('/images', express.static(path.join(__dirname, 'images')));
+
+app.get('/dist/github-lang-chart.js', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'dist', 'github-lang-chart.js'));
+});
 
 app.get('/styles.css', (_req, res) => {
   res.sendFile(path.join(__dirname, 'styles.css'));

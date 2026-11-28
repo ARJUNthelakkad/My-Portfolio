@@ -1332,6 +1332,69 @@ button {
   pointer-events: none;
 }
 
+.gh-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 70;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--surface-2) 96%, var(--bg));
+  box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.85);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+  opacity: 0;
+  transform: translate3d(0, 4px, 0);
+  transition: opacity 0.14s var(--ease), transform 0.14s var(--ease);
+}
+
+.gh-tooltip[data-visible='true'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.gh-tooltip-count {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.gh-tooltip[data-active='true'] .gh-tooltip-count {
+  color: var(--accent-soft);
+}
+
+.gh-tooltip-date {
+  color: var(--muted);
+}
+
+.gh-tooltip::after {
+  content: '';
+  position: absolute;
+  left: var(--caret-x, 50%);
+  width: 8px;
+  height: 8px;
+  background: color-mix(in srgb, var(--surface-2) 96%, var(--bg));
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.gh-tooltip[data-placement='top']::after {
+  bottom: -5px;
+}
+
+.gh-tooltip[data-placement='bottom']::after {
+  top: -5px;
+  transform: translateX(-50%) rotate(225deg);
+}
+
 .github-notice {
   display: flex;
   flex-wrap: wrap;
@@ -1360,6 +1423,99 @@ button {
 .github-notice-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.github-languages-band {
+  padding: 1.5rem 1.75rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 32%, transparent);
+}
+
+.github-languages-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.github-languages-head h3 {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.github-languages-note {
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+
+.github-languages-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.github-lang-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+.gh-chart-frame {
+  width: 100%;
+  min-width: 0;
+}
+
+.github-chart-skeleton {
+  height: 128px;
+  border-radius: 0.5rem;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--surface-2) 70%, transparent) 25%,
+    color-mix(in srgb, var(--line) 80%, transparent) 50%,
+    color-mix(in srgb, var(--surface-2) 70%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: gh-shimmer 1.5s infinite;
+}
+
+.gh-chart-tooltip {
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--surface-2) 96%, var(--bg));
+  box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.85);
+  padding: 0.55rem 0.75rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-chart-tooltip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.gh-chart-tooltip-name {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.gh-chart-tooltip-pct {
+  font-family: var(--mono);
+  color: var(--accent-soft);
+}
+
+.gh-chart-tooltip-meta {
+  margin-top: 0.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
 }
 
 .github-activity-grid {
