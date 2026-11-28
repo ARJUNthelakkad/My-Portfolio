@@ -386,3 +386,468 @@ async function initScene() {
 }
 
 initScene()
+
+/* ---------- GitHub activity widget ---------- */
+
+function isSafeGithubHref(rawUrl) {
+  if (typeof rawUrl !== 'string') return false
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' && parsed.hostname === 'github.com'
+  } catch {
+    return false
+  }
+}
+
+function formatShortDate(isoString) {
+  if (!isoString) return ''
+  const date = new Date(isoString)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date)
+}
+
+function formatCalendarDate(yyyyMmDd) {
+  if (!yyyyMmDd) return ''
+  const date = new Date(`${yyyyMmDd}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return yyyyMmDd
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date)
+}
+
+function createArrowIcon() {
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(svgNs, 'svg')
+  svg.setAttribute('class', 'icon github-item-arrow')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(svgNs, 'path')
+  path.setAttribute('d', 'M7 17 17 7M7 7h10v10')
+  svg.appendChild(path)
+  return svg
+}
+
+function initGithubWidget() {
+  const root = document.querySelector('[data-github-widget]')
+  if (!root) return
+
+  const profileLink = root.querySelector('[data-gh-profile-link]')
+  const handleEl = root.querySelector('[data-gh-handle]')
+  const summaryEl = root.querySelector('[data-gh-summary]')
+  const yearsWrap = root.querySelector('[data-gh-years]')
+  const refreshBtn = root.querySelector('[data-gh-refresh]')
+
+  const statContributions = root.querySelector('[data-gh-stat-contributions]')
+  const statContributionsLabel = root.querySelector('[data-gh-stat-contributions-label]')
+  const statRepos = root.querySelector('[data-gh-stat-repos]')
+  const statActive = root.querySelector('[data-gh-stat-active]')
+  const statActiveLabel = root.querySelector('[data-gh-stat-active-label]')
+  const statStreak = root.querySelector('[data-gh-stat-streak]')
+
+  const dayReadout = root.querySelector('[data-gh-day-readout]')
+  const calendarWrap = root.querySelector('[data-gh-calendar-wrap]')
+  const noticeEl = root.querySelector('[data-gh-notice]')
+
+  const reposList = root.querySelector('[data-gh-repos]')
+  const repoCountEl = root.querySelector('[data-gh-repo-count]')
+  const commitsList = root.querySelector('[data-gh-commits]')
+  const commitCountEl = root.querySelector('[data-gh-commit-count]')
+
+  let activeYear = 'auto'
+  let isLoading = false
+
+  function setLoading(loading) {
+    isLoading = loading
+    refreshBtn?.setAttribute('data-loading', String(loading))
+    if (refreshBtn) refreshBtn.disabled = loading
+  }
+
+  function showNotice(text, buttonLabel, onAction) {
+    if (!noticeEl) return
+    noticeEl.textContent = ''
+    const msg = document.createElement('span')
+    msg.textContent = text
+    noticeEl.appendChild(msg)
+
+    if (buttonLabel && typeof onAction === 'function') {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'github-notice-btn'
+      btn.textContent = buttonLabel
+      btn.addEventListener('click', onAction)
+      noticeEl.appendChild(btn)
+    }
+
+    noticeEl.hidden = false
+  }
+
+  function hideNotice() {
+    if (!noticeEl) return
+    noticeEl.hidden = true
+    noticeEl.textContent = ''
+  }
+
+  function renderYearTabs(availableYears, selectedYear) {
+    if (!yearsWrap) return
+    yearsWrap.textContent = ''
+
+    availableYears.forEach((year) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'github-year-btn'
+      btn.textContent = year === 'last' ? 'Last year' : year
+      btn.setAttribute('aria-pressed', String(year === selectedYear))
+      btn.addEventListener('click', () => {
+        if (isLoading || year === activeYear) return
+        loadActivity(year, false)
+      })
+      yearsWrap.appendChild(btn)
+    })
+  }
+
+  function renderCalendar(days, selectedYear, totalContributions) {
+    if (!calendarWrap) return
+    calendarWrap.textContent = ''
+
+    const periodText = selectedYear === 'last' ? 'the last 12 months' : selectedYear
+    const defaultReadout =
+      totalContributions === 1
+        ? `1 contribution in ${periodText} · hover a day to inspect`
+        : `${totalContributions.toLocaleString('en-US')} contributions in ${periodText} · hover a day to inspect`
+
+    if (dayReadout) dayReadout.textContent = defaultReadout
+
+    if (!Array.isArray(days) || days.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'github-empty'
+      empty.textContent = 'Contribution calendar unavailable for this period.'
+      calendarWrap.appendChild(empty)
+      return
+    }
+
+    const firstDate = new Date(`${days[0].date}T00:00:00Z`)
+    const leadingBlank = Number.isNaN(firstDate.getTime()) ? 0 : firstDate.getUTCDay()
+    const totalSlots = leadingBlank + days.length
+    const weekCount = Math.ceil(totalSlots / 7)
+
+    const container = document.createElement('div')
+    container.className = 'gh-calendar'
+
+    const monthsRow = document.createElement('div')
+    monthsRow.className = 'gh-months'
+    monthsRow.style.gridTemplateColumns = `repeat(${weekCount}, minmax(10px, 1fr))`
+
+    const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' })
+    let lastMonth = -1
+    for (let week = 0; week < weekCount; week += 1) {
+      const span = document.createElement('span')
+      span.className = 'gh-month-label'
+      const sampleIndex = week * 7 - leadingBlank
+      const sampleDay = days[Math.max(0, Math.min(days.length - 1, sampleIndex))]
+      if (sampleDay && sampleIndex >= 0) {
+        const d = new Date(`${sampleDay.date}T00:00:00Z`)
+        const m = d.getUTCMonth()
+        if (m !== lastMonth) {
+          span.textContent = monthFormatter.format(d)
+          lastMonth = m
+        }
+      }
+      monthsRow.appendChild(span)
+    }
+
+    const weekdays = document.createElement('div')
+    weekdays.className = 'gh-weekdays'
+    weekdays.setAttribute('aria-hidden', 'true')
+    ;['', 'Mon', '', 'Wed', '', 'Fri', ''].forEach((label) => {
+      const s = document.createElement('span')
+      s.textContent = label
+      weekdays.appendChild(s)
+    })
+
+    const grid = document.createElement('div')
+    grid.className = 'gh-grid'
+    grid.setAttribute('role', 'grid')
+    grid.setAttribute('aria-label', `GitHub contributions for ${periodText}`)
+
+    for (let i = 0; i < leadingBlank; i += 1) {
+      const spacer = document.createElement('span')
+      spacer.className = 'gh-cell gh-cell-empty'
+      spacer.setAttribute('aria-hidden', 'true')
+      grid.appendChild(spacer)
+    }
+
+    days.forEach((day) => {
+      const cell = document.createElement('button')
+      cell.type = 'button'
+      cell.className = 'gh-cell'
+      cell.dataset.level = String(Math.max(0, Math.min(4, Number(day.level) || 0)))
+
+      const formattedDate = formatCalendarDate(day.date)
+      const count = Number(day.count) || 0
+      const label =
+        count === 0
+          ? `No contributions on ${formattedDate}`
+          : `${count} ${count === 1 ? 'contribution' : 'contributions'} on ${formattedDate}`
+
+      cell.setAttribute('aria-label', label)
+
+      const updateReadout = () => {
+        if (dayReadout) dayReadout.textContent = label
+      }
+      cell.addEventListener('mouseenter', updateReadout)
+      cell.addEventListener('focus', updateReadout)
+      grid.appendChild(cell)
+    })
+
+    grid.addEventListener('mouseleave', () => {
+      if (dayReadout) dayReadout.textContent = defaultReadout
+    })
+
+    container.appendChild(monthsRow)
+    container.appendChild(weekdays)
+    container.appendChild(grid)
+    calendarWrap.appendChild(container)
+  }
+
+  function renderRepositories(repositories) {
+    if (!reposList) return
+    reposList.textContent = ''
+
+    const items = Array.isArray(repositories) ? repositories.slice(0, 4) : []
+    if (repoCountEl) repoCountEl.textContent = String(items.length).padStart(2, '0')
+
+    if (items.length === 0) {
+      const li = document.createElement('li')
+      li.className = 'github-empty'
+      li.textContent = 'No public repositories found.'
+      reposList.appendChild(li)
+      return
+    }
+
+    items.forEach((repo) => {
+      const li = document.createElement('li')
+      const link = document.createElement('a')
+      link.className = 'github-item-link'
+      link.href = isSafeGithubHref(repo.url) ? repo.url : 'https://github.com/ARJUNTHELAKKAD'
+      link.target = '_blank'
+      link.rel = 'noreferrer noopener'
+
+      const top = document.createElement('div')
+      top.className = 'github-item-top'
+
+      const title = document.createElement('span')
+      title.className = 'github-item-title'
+      title.textContent = repo.name || 'repository'
+
+      top.appendChild(title)
+      top.appendChild(createArrowIcon())
+      link.appendChild(top)
+
+      const desc = document.createElement('p')
+      desc.className = 'github-item-desc'
+      desc.textContent =
+        repo.description ||
+        (repo.latestCommit?.message ? `Latest commit: ${repo.latestCommit.message}` : 'Public repository on GitHub')
+      link.appendChild(desc)
+
+      const meta = document.createElement('div')
+      meta.className = 'github-item-meta'
+
+      const parts = []
+      if (repo.language) parts.push(repo.language)
+      parts.push(`${repo.stars || 0} ${repo.stars === 1 ? 'star' : 'stars'}`)
+      parts.push(`${repo.forks || 0} ${repo.forks === 1 ? 'fork' : 'forks'}`)
+      if (repo.pushedAt) parts.push(`Updated ${formatShortDate(repo.pushedAt)}`)
+
+      parts.forEach((part, idx) => {
+        if (idx > 0) {
+          const sep = document.createElement('span')
+          sep.setAttribute('aria-hidden', 'true')
+          sep.textContent = '·'
+          meta.appendChild(sep)
+        }
+        const span = document.createElement('span')
+        span.textContent = part
+        meta.appendChild(span)
+      })
+
+      link.appendChild(meta)
+      li.appendChild(link)
+      reposList.appendChild(li)
+    })
+  }
+
+  function renderCommits(commits) {
+    if (!commitsList) return
+    commitsList.textContent = ''
+
+    const items = Array.isArray(commits) ? commits.slice(0, 5) : []
+    if (commitCountEl) commitCountEl.textContent = String(items.length).padStart(2, '0')
+
+    if (items.length === 0) {
+      const li = document.createElement('li')
+      li.className = 'github-empty'
+      li.textContent = 'No recent public commit activity available.'
+      commitsList.appendChild(li)
+      return
+    }
+
+    items.forEach((commit) => {
+      const li = document.createElement('li')
+      const link = document.createElement('a')
+      link.className = 'github-item-link'
+      link.href = isSafeGithubHref(commit.url) ? commit.url : 'https://github.com/ARJUNTHELAKKAD'
+      link.target = '_blank'
+      link.rel = 'noreferrer noopener'
+
+      const top = document.createElement('div')
+      top.className = 'github-item-top'
+
+      const title = document.createElement('span')
+      title.className = 'github-item-title'
+      title.textContent = commit.message || 'Commit pushed'
+
+      top.appendChild(title)
+      top.appendChild(createArrowIcon())
+      link.appendChild(top)
+
+      const meta = document.createElement('div')
+      meta.className = 'github-item-meta'
+
+      const repoSpan = document.createElement('span')
+      repoSpan.textContent = commit.repo || 'repository'
+      meta.appendChild(repoSpan)
+
+      if (commit.sha) {
+        const sep1 = document.createElement('span')
+        sep1.setAttribute('aria-hidden', 'true')
+        sep1.textContent = '·'
+        meta.appendChild(sep1)
+
+        const shaSpan = document.createElement('span')
+        shaSpan.className = 'github-mono'
+        shaSpan.textContent = commit.sha
+        meta.appendChild(shaSpan)
+      }
+
+      if (commit.date) {
+        const sep2 = document.createElement('span')
+        sep2.setAttribute('aria-hidden', 'true')
+        sep2.textContent = '·'
+        meta.appendChild(sep2)
+
+        const dateSpan = document.createElement('span')
+        dateSpan.textContent = formatShortDate(commit.date)
+        meta.appendChild(dateSpan)
+      }
+
+      link.appendChild(meta)
+      li.appendChild(link)
+      commitsList.appendChild(li)
+    })
+  }
+
+  async function loadActivity(year, forceRefresh) {
+    setLoading(true)
+    hideNotice()
+
+    try {
+      const params = new URLSearchParams({ year })
+      if (forceRefresh) params.set('refresh', '1')
+
+      const response = await fetch(`/api/github?${params.toString()}`, {
+        headers: { Accept: 'application/json' },
+      })
+
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data) {
+        throw new Error(data?.error || 'Unable to load GitHub activity.')
+      }
+
+      activeYear = data.selectedYear || year
+
+      if (handleEl && data.profile?.login) {
+        handleEl.textContent = `@${data.profile.login}`
+      }
+      if (profileLink && isSafeGithubHref(data.profile?.url)) {
+        profileLink.href = data.profile.url
+      }
+
+      const periodLabel = activeYear === 'last' ? 'last 12 months' : activeYear
+      if (summaryEl) {
+        const sinceYear = data.profile?.createdAt ? new Date(data.profile.createdAt).getUTCFullYear() : null
+        summaryEl.textContent = sinceYear
+          ? `Public GitHub profile since ${sinceYear} · showing ${periodLabel}`
+          : `Live public GitHub activity · showing ${periodLabel}`
+      }
+
+      if (Array.isArray(data.availableYears)) {
+        renderYearTabs(data.availableYears, activeYear)
+      }
+
+      const stats = data.stats || {}
+      if (statContributions) {
+        statContributions.textContent = Number(stats.contributions || 0).toLocaleString('en-US')
+      }
+      if (statContributionsLabel) {
+        statContributionsLabel.textContent = activeYear === 'last' ? 'Contributions · 12 mo' : `Contributions · ${activeYear}`
+      }
+      if (statRepos) {
+        statRepos.textContent = String(stats.publicRepos ?? 0).padStart(2, '0')
+      }
+      if (statActive) {
+        statActive.textContent = String(stats.activeDays ?? 0)
+      }
+      if (statActiveLabel) {
+        const peak = stats.maxDay?.count || 0
+        statActiveLabel.textContent = peak > 0 ? `Active days · peak ${peak}/day` : 'Active days'
+      }
+      if (statStreak) {
+        const streak = Number(stats.longestStreak || 0)
+        statStreak.textContent = `${streak} ${streak === 1 ? 'day' : 'days'}`
+      }
+
+      renderCalendar(data.calendar, activeYear, Number(stats.contributions || 0))
+      renderRepositories(data.repositories)
+      renderCommits(data.recentCommits)
+
+      if (Number(stats.contributions || 0) === 0 && Array.isArray(data.availableYears)) {
+        const fallbackYear = data.availableYears.find((y) => y !== 'last' && y !== activeYear && y < String(new Date().getUTCFullYear()))
+        if (fallbackYear) {
+          showNotice(
+            `No public contributions recorded in ${periodLabel}.`,
+            `View ${fallbackYear}`,
+            () => loadActivity(fallbackYear, false),
+          )
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to load GitHub activity.'
+      if (summaryEl) summaryEl.textContent = 'GitHub data temporarily unavailable'
+      if (calendarWrap && calendarWrap.querySelector('[data-gh-skeleton]')) {
+        calendarWrap.textContent = ''
+      }
+      showNotice(message, 'Try again', () => loadActivity(activeYear === 'auto' ? 'auto' : activeYear, true))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  refreshBtn?.addEventListener('click', () => {
+    if (isLoading) return
+    loadActivity(activeYear === 'auto' ? 'auto' : activeYear, true)
+  })
+
+  loadActivity('auto', false)
+}
+
+initGithubWidget()
+

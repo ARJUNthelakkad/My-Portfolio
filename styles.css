@@ -1001,6 +1001,489 @@ button {
   color: var(--fg);
 }
 
+/* GitHub Activity Widget -------------------------------------- */
+
+.github-widget {
+  margin-top: 2rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.github-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.5rem 1.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.github-kicker {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+}
+
+.github-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  margin-top: 0.4rem;
+}
+
+.github-profile-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--fg);
+  white-space: nowrap;
+  transition: color 0.18s var(--ease);
+}
+
+.github-profile-link .icon {
+  width: 1rem;
+  height: 1rem;
+  color: var(--muted);
+  transition: color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.github-profile-link:hover {
+  color: var(--accent);
+}
+
+.github-profile-link:hover .icon {
+  color: var(--accent);
+}
+
+.github-profile-link:hover .github-arrow {
+  transform: translate(1px, -1px);
+}
+
+.github-subtitle {
+  font-size: 0.8125rem;
+  color: var(--faint);
+}
+
+.github-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.github-years {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.github-year-btn {
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  padding: 0.45rem 0.75rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.github-year-btn:hover {
+  color: var(--fg);
+}
+
+.github-year-btn[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.github-refresh {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), background-color 0.18s var(--ease);
+}
+
+.github-refresh:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+  background: var(--surface-2);
+}
+
+.github-refresh[data-loading='true'] .icon {
+  animation: gh-spin 0.85s linear infinite;
+}
+
+@keyframes gh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.github-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (min-width: 768px) {
+  .github-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.github-stats > div {
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  padding: 1.25rem 1.75rem;
+}
+
+.github-stats dt {
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.github-stats dd {
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+
+.github-calendar-band {
+  padding: 1.5rem 1.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.github-calendar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.github-day-readout {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.github-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+
+.github-legend span:first-child {
+  margin-right: 0.2rem;
+}
+
+.github-legend span:last-child {
+  margin-left: 0.2rem;
+}
+
+.github-calendar-scroll {
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.github-calendar-skeleton {
+  height: 118px;
+  border-radius: 0.5rem;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--surface-2) 70%, transparent) 25%,
+    color-mix(in srgb, var(--line) 80%, transparent) 50%,
+    color-mix(in srgb, var(--surface-2) 70%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: gh-shimmer 1.5s infinite;
+}
+
+@keyframes gh-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.gh-calendar {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.45rem 0.65rem;
+  min-width: 680px;
+}
+
+.gh-months {
+  grid-column: 2;
+  display: grid;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+  height: 0.9rem;
+}
+
+.gh-month-label {
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.gh-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 11px);
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 11px;
+  color: var(--faint);
+  padding-right: 0.25rem;
+}
+
+.gh-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 11px);
+  grid-auto-columns: minmax(10px, 1fr);
+  gap: 3px;
+}
+
+.gh-cell {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  border: 0;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+.gh-grid .gh-cell {
+  width: 100%;
+  min-width: 10px;
+  height: 11px;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+
+.gh-grid .gh-cell:hover,
+.gh-grid .gh-cell:focus-visible {
+  transform: scale(1.25);
+  box-shadow: 0 0 0 1px var(--fg);
+  outline: none;
+  position: relative;
+  z-index: 2;
+}
+
+.gh-cell[data-level='1'] {
+  background: color-mix(in srgb, var(--accent) 28%, var(--surface-2));
+}
+
+.gh-cell[data-level='2'] {
+  background: color-mix(in srgb, var(--accent) 52%, var(--surface-2));
+}
+
+.gh-cell[data-level='3'] {
+  background: color-mix(in srgb, var(--accent) 78%, var(--surface-2));
+}
+
+.gh-cell[data-level='4'] {
+  background: var(--accent);
+}
+
+.gh-cell-empty {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.github-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.github-notice-btn {
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5rem;
+  background: var(--surface-2);
+  padding: 0.45rem 0.875rem;
+  font-size: 0.75rem;
+  color: var(--fg);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.github-notice-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.github-activity-grid {
+  display: grid;
+  gap: 1px;
+  background: var(--line);
+}
+
+@media (min-width: 1024px) {
+  .github-activity-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.github-column {
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+  padding: 1.5rem 1.75rem;
+}
+
+.github-column-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.875rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.github-column-head h3 {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.github-column-head span {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+.github-list li {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.github-list li:last-child {
+  border-bottom: 0;
+}
+
+.github-item-link {
+  display: block;
+  padding: 0.95rem 0;
+  transition: color 0.18s var(--ease);
+}
+
+.github-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.github-item-title {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.18s var(--ease);
+}
+
+.github-item-link:hover .github-item-title,
+.github-item-link:hover .github-item-arrow {
+  color: var(--accent);
+}
+
+.github-item-arrow {
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--faint);
+  transition: color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.github-item-link:hover .github-item-arrow {
+  transform: translate(1px, -1px);
+}
+
+.github-item-desc {
+  margin-top: 0.3rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.github-item-meta {
+  margin-top: 0.45rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+.github-mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--cool);
+}
+
+.github-empty {
+  padding: 1.25rem 0;
+  font-size: 0.8125rem;
+  color: var(--faint);
+}
+
 /* Projects ---------------------------------------------------- */
 
 .projects {
