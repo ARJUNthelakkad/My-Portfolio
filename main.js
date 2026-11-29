@@ -507,6 +507,11 @@ function initGithubWidget() {
   const INTENSITY_LABELS = ['No activity', 'Low activity', 'Medium activity', 'High activity', 'Peak activity']
   const legendWrap = root.querySelector('[data-gh-legend]')
   const legendButtons = Array.from(legendWrap?.querySelectorAll('.gh-legend-btn') || [])
+  const matchToggleBtn = root.querySelector('[data-gh-match-toggle]')
+  const matchToggleLabel = root.querySelector('[data-gh-match-label]')
+  const matchPauseIcon = root.querySelector('[data-gh-match-pause-icon]')
+  const matchPlayIcon = root.querySelector('[data-gh-match-play-icon]')
+  const matchScoreEl = root.querySelector('[data-gh-match-score]')
 
   let activeYear = 'auto'
   let isLoading = false
@@ -515,6 +520,47 @@ function initGithubWidget() {
   let currentPeriodText = 'the last 12 months'
   let currentDefaultReadout = ''
   let currentLevelCounts = [0, 0, 0, 0, 0]
+  let matchEnabled = !reduceMotion
+  let calendarInView = true
+  let activeMatch = null
+
+  function syncMatchToggleUi() {
+    if (!matchToggleBtn) return
+    matchToggleBtn.setAttribute('aria-pressed', String(matchEnabled))
+    if (matchToggleLabel) {
+      matchToggleLabel.textContent = matchEnabled ? 'Pause match' : 'Play match'
+    }
+    matchPauseIcon?.toggleAttribute('hidden', !matchEnabled)
+    matchPlayIcon?.toggleAttribute('hidden', matchEnabled)
+    if (matchScoreEl) matchScoreEl.hidden = !matchEnabled
+  }
+
+  syncMatchToggleUi()
+
+  if ('IntersectionObserver' in window) {
+    const visObserver = new IntersectionObserver(
+      (entries) => {
+        calendarInView = entries.some((entry) => entry.isIntersecting)
+        activeMatch?.syncRunState()
+      },
+      { threshold: 0.05 },
+    )
+    visObserver.observe(root)
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    activeMatch?.syncRunState()
+  })
+
+  matchToggleBtn?.addEventListener('click', () => {
+    matchEnabled = !matchEnabled
+    syncMatchToggleUi()
+    if (!matchEnabled) {
+      activeMatch?.pauseAndClear()
+    } else {
+      activeMatch?.syncRunState()
+    }
+  })
 
   function resolveIntensityLevel(day, maxCount) {
     const count = Math.max(0, Number(day?.count) || 0)
@@ -711,6 +757,8 @@ function initGithubWidget() {
 
   function renderCalendar(days, selectedYear, totalContributions) {
     if (!calendarWrap) return
+    activeMatch?.destroy()
+    activeMatch = null
     hideTooltip()
     pinnedLegendLevel = null
     syncLegendPressedState()
@@ -846,10 +894,775 @@ function initGithubWidget() {
       }
     })
 
+    const gridStage = document.createElement('div')
+    gridStage.className = 'gh-grid-stage'
+
+    const cricketCanvas = document.createElement('canvas')
+    cricketCanvas.className = 'gh-cricket-canvas'
+    cricketCanvas.setAttribute('aria-hidden', 'true')
+
+    gridStage.appendChild(grid)
+    gridStage.appendChild(cricketCanvas)
+
     container.appendChild(monthsRow)
     container.appendChild(weekdays)
-    container.appendChild(grid)
+    container.appendChild(gridStage)
     calendarWrap.appendChild(container)
+
+    activeMatch = createCricketMatchCanvas({
+      canvas: cricketCanvas,
+      stageEl: gridStage,
+      gridEl: grid,
+      scoreEl: matchScoreEl,
+    })
+    activeMatch.syncRunState()
+  }
+
+  function createCricketMatchCanvas({ canvas, stageEl, gridEl, scoreEl }) {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return { syncRunState() {}, pauseAndClear() {}, destroy() {} }
+    }
+
+    const PLAYBOOK = [
+      { type: 'four', runs: 4, label: '4!', targetX: 0.94, targetY: 0.24, fielder: 0 },
+      { type: 'single', runs: 1, label: '+1', targetX: 0.63, targetY: 0.26, fielder: 0 },
+      { type: 'six', runs: 6, label: '6!', targetX: 0.97, targetY: 0.14, fielder: 2 },
+      { type: 'two', runs: 2, label: '+2', targetX: 0.78, targetY: 0.79, fielder: 1 },
+      { type: 'wicket', runs: 0, label: 'OUT!', targetX: 0.44, targetY: 0.56, fielder: -1 },
+      { type: 'four', runs: 4, label: '4!', targetX: 0.95, targetY: 0.78, fielder: 1 },
+      { type: 'single', runs: 1, label: '+1', targetX: 0.58, targetY: 0.78, fielder: 3 },
+      { type: 'six', runs: 6, label: '6!', targetX: 0.96, targetY: 0.54, fielder: 2 },
+    ]
+
+    let width = 680
+    let height = 95
+    let dpr = Math.min(window.devicePixelRatio || 1, 2)
+    let rafId = 0
+    let lastTime = 0
+    let destroyed = false
+
+    let runs = 0
+    let wickets = 0
+    let balls = 0
+    let playIndex = 0
+    let currentPlay = PLAYBOOK[0]
+
+    // Phases: 'runup' -> 'bowl' -> 'flight' -> 'fieldReturn' -> 'celebrate'
+    let phase = 'runup'
+    let phaseTime = 0
+    let scoredThisBall = false
+    let wicketsBroken = false
+
+    const ballTrail = []
+    const particles = []
+    let callout = null
+    let flyingBails = []
+
+    const fielders = [
+      { homeX: 0.62, homeY: 0.23, x: 0.62, y: 0.23, runPhase: 0 },
+      { homeX: 0.77, homeY: 0.79, x: 0.77, y: 0.79, runPhase: 0 },
+      { homeX: 0.89, homeY: 0.34, x: 0.89, y: 0.34, runPhase: 0 },
+      { homeX: 0.54, homeY: 0.82, x: 0.54, y: 0.82, runPhase: 0 },
+    ]
+
+    function updateScoreText() {
+      if (!scoreEl) return
+      const overs = `${Math.floor(balls / 6)}.${balls % 6}`
+      scoreEl.textContent = `${runs}/${wickets} · ${overs} ov`
+    }
+
+    function resize() {
+      const rect = stageEl.getBoundingClientRect()
+      width = Math.max(320, Math.round(rect.width || 680))
+      height = Math.max(88, Math.round(rect.height || 95))
+      dpr = Math.min(window.devicePixelRatio || 1, 2)
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+
+    let resizeObserver = null
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(resize)
+      resizeObserver.observe(stageEl)
+    }
+    resize()
+    updateScoreText()
+
+    function spawnBurst(x, y, color, count) {
+      for (let i = 0; i < count; i += 1) {
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.45
+        const speed = 28 + Math.random() * 52
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 12,
+          life: 0.55 + Math.random() * 0.35,
+          maxLife: 0.9,
+          color,
+          size: 1.6 + Math.random() * 1.6,
+        })
+      }
+    }
+
+    function spawnBails(stumpX, stumpY) {
+      flyingBails = [
+        { x: stumpX - 2, y: stumpY - 12, vx: 42, vy: -52, rot: 0, vrot: 11 },
+        { x: stumpX + 2, y: stumpY - 12, vx: 65, vy: -38, rot: 0, vrot: -13 },
+      ]
+    }
+
+    function startNextDelivery() {
+      if (balls >= 12 || wickets >= 3) {
+        runs = 0
+        wickets = 0
+        balls = 0
+      }
+      currentPlay = PLAYBOOK[playIndex % PLAYBOOK.length]
+      playIndex += 1
+      phase = 'runup'
+      phaseTime = 0
+      scoredThisBall = false
+      wicketsBroken = false
+      flyingBails = []
+      ballTrail.length = 0
+      updateScoreText()
+    }
+
+    function drawStumps(x, y, broken) {
+      ctx.save()
+      ctx.lineWidth = 1.4
+      ctx.strokeStyle = '#d9b584'
+      const offsets = [-3.5, 0, 3.5]
+      offsets.forEach((dx, idx) => {
+        ctx.beginPath()
+        ctx.moveTo(x + dx, y)
+        if (broken && idx === 2) {
+          ctx.lineTo(x + dx + 7, y - 9)
+        } else {
+          ctx.lineTo(x + dx, y - 12)
+        }
+        ctx.stroke()
+      })
+      if (!broken) {
+        ctx.strokeStyle = '#ff9a6b'
+        ctx.lineWidth = 1.4
+        ctx.beginPath()
+        ctx.moveTo(x - 4, y - 12.2)
+        ctx.lineTo(x + 4, y - 12.2)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
+    function drawPlayer({
+      x,
+      y,
+      z = 0,
+      jersey = '#7f9dff',
+      trousers = '#e9e4db',
+      helmet = null,
+      facing = 1,
+      runPhase = 0,
+      batAngle = null,
+      armAngle = null,
+      crouch = false,
+      umpireSignal = null,
+    }) {
+      ctx.save()
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)'
+      ctx.beginPath()
+      ctx.ellipse(x, y + 1, 5.2, 2.1, 0, 0, Math.PI * 2)
+      ctx.fill()
+
+      const py = y - z
+      const stride = Math.sin(runPhase) * 4.2
+      const hipY = crouch ? py - 5.5 : py - 7
+      const shoulderY = crouch ? py - 11.5 : py - 14
+      const headY = crouch ? py - 15 : py - 17.5
+
+      // Legs
+      ctx.strokeStyle = trousers
+      ctx.lineWidth = 2.1
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.moveTo(x - 1, hipY)
+      ctx.lineTo(x - 1.5 - stride, py - 0.5)
+      ctx.moveTo(x + 1, hipY)
+      ctx.lineTo(x + 1.5 + stride, py - 0.5)
+      ctx.stroke()
+
+      // Torso / jersey
+      ctx.strokeStyle = jersey
+      ctx.lineWidth = 4.2
+      ctx.beginPath()
+      ctx.moveTo(x, hipY - 0.5)
+      ctx.lineTo(x, shoulderY)
+      ctx.stroke()
+
+      // Arms / signals
+      ctx.strokeStyle = jersey
+      ctx.lineWidth = 1.8
+      if (umpireSignal === 'six') {
+        ctx.beginPath()
+        ctx.moveTo(x - 2, shoulderY + 1)
+        ctx.lineTo(x - 5.5, shoulderY - 6.5)
+        ctx.moveTo(x + 2, shoulderY + 1)
+        ctx.lineTo(x + 5.5, shoulderY - 6.5)
+        ctx.stroke()
+      } else if (umpireSignal === 'out') {
+        ctx.beginPath()
+        ctx.moveTo(x + 1.5, shoulderY + 1)
+        ctx.lineTo(x + 3.5, shoulderY - 7)
+        ctx.stroke()
+      } else if (umpireSignal === 'four') {
+        const wave = Math.sin(phaseTime * 14) * 3.5
+        ctx.beginPath()
+        ctx.moveTo(x + 1.5, shoulderY + 1)
+        ctx.lineTo(x + 6 + wave, shoulderY + 1)
+        ctx.stroke()
+      } else if (armAngle !== null) {
+        ctx.beginPath()
+        ctx.moveTo(x, shoulderY + 1)
+        ctx.lineTo(x + Math.cos(armAngle) * 6.5, shoulderY + 1 + Math.sin(armAngle) * 6.5)
+        ctx.stroke()
+      } else {
+        const armSwing = Math.sin(runPhase + Math.PI) * 3.2
+        ctx.beginPath()
+        ctx.moveTo(x, shoulderY + 1)
+        ctx.lineTo(x + facing * 3.5 + armSwing, shoulderY + 4.5)
+        ctx.stroke()
+      }
+
+      // Cricket bat
+      if (batAngle !== null) {
+        const handX = x + facing * 2.5
+        const handY = shoulderY + 3.5
+        const tipX = handX + Math.cos(batAngle) * 10.5
+        const tipY = handY + Math.sin(batAngle) * 10.5
+        ctx.strokeStyle = '#e7bf87'
+        ctx.lineWidth = 2.6
+        ctx.beginPath()
+        ctx.moveTo(handX, handY)
+        ctx.lineTo(tipX, tipY)
+        ctx.stroke()
+      }
+
+      // Head & helmet/hat
+      ctx.fillStyle = '#f2c9a8'
+      ctx.beginPath()
+      ctx.arc(x, headY, 2.7, 0, Math.PI * 2)
+      ctx.fill()
+
+      if (helmet) {
+        ctx.fillStyle = helmet
+        ctx.beginPath()
+        ctx.arc(x, headY - 0.5, 2.9, Math.PI, Math.PI * 2)
+        ctx.fill()
+        ctx.fillRect(x + (facing > 0 ? 0 : -3.5), headY - 1.2, 3.6, 1.1)
+      }
+
+      ctx.restore()
+    }
+
+    function drawBall(x, y, z) {
+      // Ground shadow
+      const shadowScale = Math.max(0.45, 1 - z / 90)
+      ctx.fillStyle = `rgba(0, 0, 0, ${0.42 * shadowScale})`
+      ctx.beginPath()
+      ctx.ellipse(x, y + 1, 3.1 * shadowScale, 1.3 * shadowScale, 0, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Ember trail
+      for (let i = 0; i < ballTrail.length; i += 1) {
+        const pt = ballTrail[i]
+        const alpha = ((i + 1) / ballTrail.length) * 0.45
+        const r = 1.2 + ((i + 1) / ballTrail.length) * 1.4
+        ctx.fillStyle = `rgba(255, 122, 69, ${alpha})`
+        ctx.beginPath()
+        ctx.arc(pt.x, pt.y - pt.z, r, 0, Math.PI * 2)
+        ctx.fill()
+      }
+
+      // Ball body
+      const by = y - z
+      ctx.save()
+      ctx.shadowColor = 'rgba(255, 122, 69, 0.9)'
+      ctx.shadowBlur = 7
+      ctx.fillStyle = '#ff6438'
+      ctx.beginPath()
+      ctx.arc(x, by, 2.7, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#fff3eb'
+      ctx.beginPath()
+      ctx.arc(x - 0.7, by - 0.7, 0.9, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+
+    function updateAndDraw(dt) {
+      ctx.clearRect(0, 0, width, height)
+
+      const pitchY = height * 0.58
+      const bowlerCreaseX = width * 0.22
+      const batterCreaseX = width * 0.43
+      const bowlerStumpX = bowlerCreaseX - 6
+      const batterStumpX = batterCreaseX + 8
+      const keeperX = batterStumpX + 20
+      const umpireX = bowlerStumpX - 16
+
+      // Subtle translucent pitch strip & creases
+      ctx.save()
+      ctx.fillStyle = 'rgba(229, 193, 142, 0.08)'
+      ctx.beginPath()
+      ctx.roundRect(bowlerStumpX - 8, pitchY - 12, batterStumpX - bowlerStumpX + 16, 22, 4)
+      ctx.fill()
+
+      ctx.strokeStyle = 'rgba(245, 241, 234, 0.22)'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(bowlerCreaseX, pitchY - 11)
+      ctx.lineTo(bowlerCreaseX, pitchY + 9)
+      ctx.moveTo(batterCreaseX, pitchY - 11)
+      ctx.lineTo(batterCreaseX, pitchY + 9)
+      ctx.stroke()
+
+      // Subtle right boundary rope arc
+      ctx.strokeStyle = 'rgba(255, 122, 69, 0.2)'
+      ctx.setLineDash([4, 4])
+      ctx.beginPath()
+      ctx.moveTo(width - 8, 6)
+      ctx.lineTo(width - 8, height - 6)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.restore()
+
+      // Phase timings
+      phaseTime += dt
+
+      let bowlerX = bowlerCreaseX - 54
+      let bowlerZ = 0
+      let bowlerRunPhase = 0
+      let bowlerArm = null
+
+      let batterX = batterCreaseX
+      let batterY = pitchY + 1
+      let batterRunPhase = 0
+      let batterBatAngle = Math.PI * 0.72
+      let nonStrikerX = bowlerCreaseX + 6
+      let nonStrikerY = pitchY - 8
+      let nonStrikerRunPhase = 0
+      let nonStrikerBatAngle = Math.PI * 0.45
+
+      let umpireSignal = null
+      let ball = null
+
+      const targetFielder = currentPlay.fielder >= 0 ? fielders[currentPlay.fielder] : null
+      const hitTargetX = width * currentPlay.targetX
+      const hitTargetY = height * currentPlay.targetY
+
+      if (phase === 'runup') {
+        const dur = 0.85
+        const t = Math.min(1, phaseTime / dur)
+        bowlerX = bowlerCreaseX - 56 + t * 56
+        bowlerRunPhase = t * 18
+        if (t > 0.78) {
+          const jumpT = (t - 0.78) / 0.22
+          bowlerZ = Math.sin(jumpT * Math.PI) * 5
+          bowlerArm = -Math.PI * 0.9 + jumpT * Math.PI * 1.15
+        }
+        if (t >= 1) {
+          phase = 'bowl'
+          phaseTime = 0
+          ballTrail.length = 0
+        }
+      } else if (phase === 'bowl') {
+        const dur = 0.56
+        const t = Math.min(1, phaseTime / dur)
+        bowlerX = bowlerCreaseX + Math.min(14, t * 22)
+        bowlerRunPhase = 18 + t * 5
+        bowlerArm = Math.PI * 0.25 + t * 0.7
+
+        const bx = bowlerCreaseX + 4 + (batterCreaseX - bowlerCreaseX - 4) * t
+        const by = pitchY
+        // Bounce at t = 0.66
+        let bz = 0
+        if (t < 0.66) {
+          const u = t / 0.66
+          bz = 11 * (1 - u * u)
+        } else {
+          const u = (t - 0.66) / 0.34
+          bz = Math.sin(u * Math.PI) * 7.5
+        }
+        ball = { x: bx, y: by, z: bz }
+        ballTrail.push({ ...ball })
+        if (ballTrail.length > 10) ballTrail.shift()
+
+        // Batter backlift & swing right before impact
+        if (t > 0.65) {
+          const swingT = (t - 0.65) / 0.35
+          batterBatAngle = Math.PI * 0.95 - swingT * Math.PI * 1.25
+        }
+
+        if (t >= 1) {
+          if (currentPlay.type === 'wicket') {
+            wicketsBroken = true
+            spawnBails(batterStumpX, pitchY)
+            spawnBurst(batterStumpX, pitchY - 8, '#7f9dff', 10)
+            if (!scoredThisBall) {
+              scoredThisBall = true
+              wickets += 1
+              balls += 1
+              updateScoreText()
+            }
+            callout = {
+              text: 'OUT!',
+              x: batterStumpX,
+              y: pitchY - 24,
+              color: '#7f9dff',
+              life: 1.35,
+              maxLife: 1.35,
+            }
+            phase = 'celebrate'
+            phaseTime = 0
+          } else {
+            spawnBurst(batterCreaseX + 2, pitchY - 6, '#ffb38d', 6)
+            phase = 'flight'
+            phaseTime = 0
+            ballTrail.length = 0
+          }
+        }
+      } else if (phase === 'flight') {
+        const isBoundary = currentPlay.type === 'six' || currentPlay.type === 'four'
+        const dur = currentPlay.type === 'six' ? 1.15 : isBoundary ? 0.95 : 0.85
+        const t = Math.min(1, phaseTime / dur)
+        bowlerX = bowlerCreaseX + 14
+
+        // Follow-through bat swing
+        batterBatAngle = -Math.PI * 0.35
+
+        // Batters running between wickets on singles / twos
+        if (currentPlay.type === 'single' || currentPlay.type === 'two') {
+          const runT = Math.min(1, t * 1.1)
+          batterX = batterCreaseX - (batterCreaseX - bowlerCreaseX) * runT
+          nonStrikerX = bowlerCreaseX + 6 + (batterCreaseX - bowlerCreaseX - 6) * runT
+          batterRunPhase = phaseTime * 22
+          nonStrikerRunPhase = phaseTime * 22
+        }
+
+        const bx = batterCreaseX + (hitTargetX - batterCreaseX) * t
+        const by = pitchY + (hitTargetY - pitchY) * t
+        let bz = 0
+        if (currentPlay.type === 'six') {
+          bz = Math.sin(t * Math.PI) * 46
+        } else if (currentPlay.type === 'four') {
+          bz = Math.abs(Math.sin(t * Math.PI * 2.5)) * (14 * (1 - t * 0.55))
+        } else {
+          bz = Math.abs(Math.sin(t * Math.PI * 1.8)) * (11 * (1 - t * 0.65))
+        }
+
+        ball = { x: bx, y: by, z: bz }
+        ballTrail.push({ ...ball })
+        if (ballTrail.length > 14) ballTrail.shift()
+
+        // Nearest fielder sprints toward ball
+        if (targetFielder) {
+          const chaseSpeed = isBoundary ? 0.48 : 0.96
+          targetFielder.x += (currentPlay.targetX - targetFielder.x) * Math.min(1, dt * 4.5 * chaseSpeed)
+          targetFielder.y += (currentPlay.targetY - targetFielder.y) * Math.min(1, dt * 4.5 * chaseSpeed)
+          targetFielder.runPhase += dt * 22
+        }
+
+        if (t >= 1) {
+          if (!scoredThisBall) {
+            scoredThisBall = true
+            runs += currentPlay.runs
+            balls += 1
+            updateScoreText()
+          }
+
+          if (isBoundary) {
+            spawnBurst(hitTargetX, hitTargetY, currentPlay.type === 'six' ? '#ff7a45' : '#ffb38d', currentPlay.type === 'six' ? 16 : 10)
+            callout = {
+              text: currentPlay.label,
+              x: Math.min(width - 28, hitTargetX - 10),
+              y: Math.max(20, hitTargetY - 12),
+              color: currentPlay.type === 'six' ? '#ff7a45' : '#ffb38d',
+              life: 1.3,
+              maxLife: 1.3,
+            }
+            phase = 'celebrate'
+            phaseTime = 0
+          } else {
+            callout = {
+              text: currentPlay.label,
+              x: (bowlerCreaseX + batterCreaseX) / 2,
+              y: pitchY - 24,
+              color: '#f5f1ea',
+              life: 1.0,
+              maxLife: 1.0,
+            }
+            phase = 'fieldReturn'
+            phaseTime = 0
+            ballTrail.length = 0
+          }
+        }
+      } else if (phase === 'fieldReturn') {
+        const dur = 0.65
+        const t = Math.min(1, phaseTime / dur)
+        bowlerX = bowlerCreaseX + 10
+
+        const fromX = targetFielder ? targetFielder.x * width : hitTargetX
+        const fromY = targetFielder ? targetFielder.y * height : hitTargetY
+        const bx = fromX + (keeperX - fromX) * t
+        const by = fromY + (pitchY - fromY) * t
+        const bz = Math.sin(t * Math.PI) * 16
+        ball = { x: bx, y: by, z: bz }
+        ballTrail.push({ ...ball })
+        if (ballTrail.length > 8) ballTrail.shift()
+
+        if (currentPlay.type === 'two') {
+          batterX = bowlerCreaseX + (batterCreaseX - bowlerCreaseX) * t
+          nonStrikerX = batterCreaseX - (batterCreaseX - bowlerCreaseX - 6) * t
+          batterRunPhase = phaseTime * 22
+          nonStrikerRunPhase = phaseTime * 22
+        } else {
+          batterX = bowlerCreaseX
+          nonStrikerX = batterCreaseX
+        }
+
+        if (t >= 1) {
+          phase = 'celebrate'
+          phaseTime = 0
+        }
+      } else if (phase === 'celebrate') {
+        const dur = 1.05
+        const t = Math.min(1, phaseTime / dur)
+        bowlerX = bowlerCreaseX + 10 - t * 64
+        bowlerRunPhase = t * 10
+
+        if (currentPlay.type === 'six') {
+          umpireSignal = 'six'
+          batterBatAngle = -Math.PI * 0.45
+          nonStrikerBatAngle = -Math.PI * 0.55
+        } else if (currentPlay.type === 'four') {
+          umpireSignal = 'four'
+          batterBatAngle = -Math.PI * 0.3
+        } else if (currentPlay.type === 'wicket') {
+          umpireSignal = 'out'
+        }
+
+        if (t >= 1) {
+          startNextDelivery()
+        }
+      }
+
+      // Gently return fielders to home spots when not actively chasing
+      fielders.forEach((f) => {
+        if (phase !== 'flight' || f !== targetFielder) {
+          const dx = f.homeX - f.x
+          const dy = f.homeY - f.y
+          if (Math.hypot(dx, dy) > 0.005) {
+            f.x += dx * Math.min(1, dt * 3.5)
+            f.y += dy * Math.min(1, dt * 3.5)
+            f.runPhase += dt * 12
+          } else {
+            f.runPhase = 0
+          }
+        }
+      })
+
+      // Draw stumps
+      drawStumps(bowlerStumpX, pitchY, false)
+      drawStumps(batterStumpX, pitchY, wicketsBroken)
+
+      // Update & draw flying bails
+      if (flyingBails.length > 0) {
+        ctx.strokeStyle = '#ff9a6b'
+        ctx.lineWidth = 1.8
+        flyingBails.forEach((b) => {
+          b.x += b.vx * dt
+          b.y += b.vy * dt
+          b.vy += 170 * dt
+          b.rot += b.vrot * dt
+          if (b.y > pitchY + 2) {
+            b.y = pitchY + 2
+            b.vy *= -0.3
+            b.vx *= 0.6
+          }
+          ctx.save()
+          ctx.translate(b.x, b.y)
+          ctx.rotate(b.rot)
+          ctx.beginPath()
+          ctx.moveTo(-3, 0)
+          ctx.lineTo(3, 0)
+          ctx.stroke()
+          ctx.restore()
+        })
+      }
+
+      // Draw umpire
+      drawPlayer({
+        x: umpireX,
+        y: pitchY - 4,
+        jersey: '#a29d95',
+        trousers: '#35353f',
+        helmet: '#f5f1ea',
+        facing: 1,
+        umpireSignal,
+      })
+
+      // Draw bowler
+      drawPlayer({
+        x: bowlerX,
+        y: pitchY + 2,
+        z: bowlerZ,
+        jersey: '#7f9dff',
+        trousers: '#d8d4cc',
+        facing: 1,
+        runPhase: bowlerRunPhase,
+        armAngle: bowlerArm,
+      })
+
+      // Draw non-striker
+      drawPlayer({
+        x: nonStrikerX,
+        y: nonStrikerY,
+        jersey: '#f5f1ea',
+        trousers: '#d8d4cc',
+        helmet: '#ff7a45',
+        facing: 1,
+        runPhase: nonStrikerRunPhase,
+        batAngle: nonStrikerBatAngle,
+      })
+
+      // Draw striker batter
+      drawPlayer({
+        x: batterX,
+        y: batterY,
+        jersey: '#f5f1ea',
+        trousers: '#e5e0d7',
+        helmet: '#ff7a45',
+        facing: -1,
+        runPhase: batterRunPhase,
+        batAngle: batterBatAngle,
+      })
+
+      // Draw wicketkeeper
+      drawPlayer({
+        x: keeperX,
+        y: pitchY + 1,
+        jersey: '#6080eb',
+        trousers: '#d8d4cc',
+        helmet: '#7f9dff',
+        facing: -1,
+        crouch: phase === 'runup' || phase === 'bowl',
+      })
+
+      // Draw outfielders
+      fielders.forEach((f) => {
+        drawPlayer({
+          x: f.x * width,
+          y: f.y * height,
+          jersey: '#7f9dff',
+          trousers: '#d8d4cc',
+          facing: -1,
+          runPhase: f.runPhase,
+        })
+      })
+
+      // Draw ball
+      if (ball) {
+        drawBall(ball.x, ball.y, ball.z)
+      }
+
+      // Update & draw particles
+      for (let i = particles.length - 1; i >= 0; i -= 1) {
+        const p = particles[i]
+        p.life -= dt
+        if (p.life <= 0) {
+          particles.splice(i, 1)
+          continue
+        }
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.vy += 90 * dt
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife)
+        ctx.fillStyle = p.color
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+
+      // Floating callout ('4!', '6!', 'OUT!')
+      if (callout) {
+        callout.life -= dt
+        if (callout.life <= 0) {
+          callout = null
+        } else {
+          const progress = 1 - callout.life / callout.maxLife
+          ctx.save()
+          ctx.globalAlpha = Math.min(1, callout.life * 2)
+          ctx.font = "600 12px ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          ctx.textAlign = 'center'
+          ctx.fillStyle = 'rgba(8, 8, 11, 0.85)'
+          ctx.fillText(callout.text, callout.x + 1, callout.y - progress * 14 + 1)
+          ctx.fillStyle = callout.color
+          ctx.fillText(callout.text, callout.x, callout.y - progress * 14)
+          ctx.restore()
+        }
+      }
+    }
+
+    function frame(timestamp) {
+      if (destroyed) return
+      if (!lastTime) lastTime = timestamp
+      const dt = Math.min(0.05, Math.max(0.001, (timestamp - lastTime) / 1000))
+      lastTime = timestamp
+
+      if (!gridEl.dataset.highlightLevel) {
+        updateAndDraw(dt)
+      } else {
+        ctx.clearRect(0, 0, width, height)
+      }
+
+      rafId = requestAnimationFrame(frame)
+    }
+
+    function stopLoop() {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      lastTime = 0
+    }
+
+    function syncRunState() {
+      if (destroyed) return
+      const shouldRun = matchEnabled && calendarInView && !document.hidden
+      if (shouldRun && !rafId) {
+        rafId = requestAnimationFrame(frame)
+      } else if (!shouldRun && rafId) {
+        stopLoop()
+      }
+    }
+
+    function pauseAndClear() {
+      stopLoop()
+      ctx.clearRect(0, 0, width, height)
+    }
+
+    function destroy() {
+      destroyed = true
+      pauseAndClear()
+      resizeObserver?.disconnect()
+    }
+
+    return { syncRunState, pauseAndClear, destroy }
   }
 
   function renderRepositories(repositories) {
@@ -871,7 +1684,7 @@ function initGithubWidget() {
       const li = document.createElement('li')
       const link = document.createElement('a')
       link.className = 'github-item-link'
-      link.href = isSafeGithubHref(repo.url) ? repo.url : 'https://github.com/ARJUNTHELAKKAD'
+      link.href = isSafeGithubHref(repo.url) ? repo.url : 'https://github.com/ARJUNthelakkad'
       link.target = '_blank'
       link.rel = 'noreferrer noopener'
 
@@ -939,7 +1752,7 @@ function initGithubWidget() {
       const li = document.createElement('li')
       const link = document.createElement('a')
       link.className = 'github-item-link'
-      link.href = isSafeGithubHref(commit.url) ? commit.url : 'https://github.com/ARJUNTHELAKKAD'
+      link.href = isSafeGithubHref(commit.url) ? commit.url : 'https://github.com/ARJUNthelakkad'
       link.target = '_blank'
       link.rel = 'noreferrer noopener'
 

@@ -9,7 +9,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
-const DEFAULT_GITHUB_USERNAME = 'ARJUNTHELAKKAD';
+const DEFAULT_GITHUB_USERNAME = 'ARJUNthelakkad';
 const GITHUB_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const MIN_REFRESH_INTERVAL_MS = 30 * 1000;
@@ -34,13 +34,13 @@ function isSafeGithubUrl(rawUrl) {
   }
 }
 
-function getGithubApiHeaders() {
+function getGithubApiHeaders(includeAuth = true) {
   const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'arjun-t-portfolio',
     'X-GitHub-Api-Version': '2022-11-28',
   };
-  const token = process.env.GITHUB_TOKEN?.trim();
+  const token = includeAuth ? process.env.GITHUB_TOKEN?.trim() : '';
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -49,10 +49,17 @@ function getGithubApiHeaders() {
 
 async function fetchGithubJson(apiPath) {
   const url = `https://api.github.com${apiPath}`;
-  const response = await fetch(url, {
-    headers: getGithubApiHeaders(),
+  let response = await fetch(url, {
+    headers: getGithubApiHeaders(true),
     signal: AbortSignal.timeout(8000),
   });
+
+  if (response.status === 401 && process.env.GITHUB_TOKEN?.trim()) {
+    response = await fetch(url, {
+      headers: getGithubApiHeaders(false),
+      signal: AbortSignal.timeout(8000),
+    });
+  }
 
   if (!response.ok) {
     const err = new Error(`GitHub API responded with status ${response.status}`);
@@ -363,7 +370,7 @@ function validateYearParam(rawYear) {
 }
 
 app.get('/api/github', async (req, res) => {
-  const username = getConfiguredUsername();
+  const configuredUsername = getConfiguredUsername();
   const rawYear = typeof req.query.year === 'string' ? req.query.year.trim() : 'auto';
   const requestedYear = validateYearParam(rawYear);
 
@@ -372,7 +379,7 @@ app.get('/api/github', async (req, res) => {
   }
 
   const forceRefresh = req.query.refresh === '1';
-  const cacheKey = `${username}:${requestedYear}`;
+  const cacheKey = `${configuredUsername}:${requestedYear}`;
   const now = Date.now();
   const cached = githubCache.get(cacheKey);
 
@@ -384,7 +391,8 @@ app.get('/api/github', async (req, res) => {
   }
 
   try {
-    const baseCacheKey = `${username}:__base__`;
+    let activeUsername = configuredUsername;
+    const baseCacheKey = `${configuredUsername}:__base__`;
     const cachedBase = githubCache.get(baseCacheKey);
     let baseData;
 
@@ -394,22 +402,53 @@ app.get('/api/github', async (req, res) => {
       now - cachedBase.fetchedAt < CACHE_TTL_MS
     ) {
       baseData = cachedBase.payload;
+      activeUsername = baseData.profile?.login || configuredUsername;
     } else {
-      baseData = await loadGithubProfileAndRepos(username);
+      try {
+        baseData = await loadGithubProfileAndRepos(activeUsername);
+      } catch (lookupErr) {
+        if (
+          lookupErr?.status === 404 &&
+          activeUsername.toLowerCase() !== DEFAULT_GITHUB_USERNAME.toLowerCase()
+        ) {
+          activeUsername = DEFAULT_GITHUB_USERNAME;
+          baseData = await loadGithubProfileAndRepos(activeUsername);
+        } else {
+          throw lookupErr;
+        }
+      }
+      activeUsername = baseData.profile?.login || activeUsername;
       cacheSet(baseCacheKey, { fetchedAt: now, payload: baseData });
     }
 
+    const emptyContributions = {
+      total: 0,
+      activeDays: 0,
+      longestStreak: 0,
+      maxDay: { count: 0, date: null },
+      days: [],
+    };
+
     let selectedYear = requestedYear === 'auto' ? 'last' : requestedYear;
-    let contributions = await fetchContributions(username, selectedYear);
+    let contributions;
+    try {
+      contributions = await fetchContributions(activeUsername, selectedYear);
+    } catch {
+      contributions = emptyContributions;
+    }
 
     if (requestedYear === 'auto' && contributions.total === 0) {
       const candidateYears = baseData.availableYears.filter((y) => y !== 'last').slice(0, 3);
       for (const candidate of candidateYears) {
-        const alt = await fetchContributions(username, candidate);
-        if (alt.total > 0) {
-          selectedYear = candidate;
-          contributions = alt;
-          break;
+        try {
+          const alt = await fetchContributions(activeUsername, candidate);
+          if (alt.total > 0) {
+            selectedYear = candidate;
+            contributions = alt;
+            break;
+          }
+        } catch {
+          // Continue checking remaining years
         }
       }
     }
@@ -437,13 +476,17 @@ app.get('/api/github', async (req, res) => {
 
     cacheSet(cacheKey, { fetchedAt: now, payload });
     if (requestedYear === 'auto') {
-      cacheSet(`${username}:${selectedYear}`, { fetchedAt: now, payload });
+      cacheSet(`${configuredUsername}:${selectedYear}`, { fetchedAt: now, payload });
     }
 
     res.set('Cache-Control', 'public, max-age=120');
     return res.json(payload);
   } catch (error) {
     console.error('[GitHub API] Failed to load activity:', error?.message || 'Unknown error');
+    if (cached?.payload) {
+      res.set('Cache-Control', 'public, max-age=60');
+      return res.json(cached.payload);
+    }
     const status = error?.status === 403 ? 429 : 502;
     const message =
       status === 429
