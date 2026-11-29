@@ -284,13 +284,48 @@
                 <p class="github-day-readout" data-gh-day-readout aria-live="polite">
                   Hover or focus a day to inspect contribution count.
                 </p>
-                <div class="github-legend" aria-label="Contribution intensity scale">
+                <div class="github-legend" role="group" aria-label="Contribution intensity scale" data-gh-legend>
                   <span>Less</span>
-                  <span class="gh-cell" data-level="0" aria-hidden="true"></span>
-                  <span class="gh-cell" data-level="1" aria-hidden="true"></span>
-                  <span class="gh-cell" data-level="2" aria-hidden="true"></span>
-                  <span class="gh-cell" data-level="3" aria-hidden="true"></span>
-                  <span class="gh-cell" data-level="4" aria-hidden="true"></span>
+                  <button
+                    type="button"
+                    class="gh-cell gh-legend-btn"
+                    data-level="0"
+                    data-intensity="none"
+                    aria-label="Filter days with no contributions"
+                    aria-pressed="false"
+                  ></button>
+                  <button
+                    type="button"
+                    class="gh-cell gh-legend-btn"
+                    data-level="1"
+                    data-intensity="low"
+                    aria-label="Filter low activity days"
+                    aria-pressed="false"
+                  ></button>
+                  <button
+                    type="button"
+                    class="gh-cell gh-legend-btn"
+                    data-level="2"
+                    data-intensity="medium"
+                    aria-label="Filter medium activity days"
+                    aria-pressed="false"
+                  ></button>
+                  <button
+                    type="button"
+                    class="gh-cell gh-legend-btn"
+                    data-level="3"
+                    data-intensity="high"
+                    aria-label="Filter high activity days"
+                    aria-pressed="false"
+                  ></button>
+                  <button
+                    type="button"
+                    class="gh-cell gh-legend-btn"
+                    data-level="4"
+                    data-intensity="peak"
+                    aria-label="Filter peak activity days"
+                    aria-pressed="false"
+                  ></button>
                   <span>More</span>
                 </div>
               </div>

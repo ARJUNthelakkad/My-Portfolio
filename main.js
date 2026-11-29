@@ -503,8 +503,76 @@ function initGithubWidget() {
     }
   }
 
+  const INTENSITY_TIERS = ['none', 'low', 'medium', 'high', 'peak']
+  const INTENSITY_LABELS = ['No activity', 'Low activity', 'Medium activity', 'High activity', 'Peak activity']
+  const legendWrap = root.querySelector('[data-gh-legend]')
+  const legendButtons = Array.from(legendWrap?.querySelectorAll('.gh-legend-btn') || [])
+
   let activeYear = 'auto'
   let isLoading = false
+  let pinnedLegendLevel = null
+  let currentGridEl = null
+  let currentPeriodText = 'the last 12 months'
+  let currentDefaultReadout = ''
+  let currentLevelCounts = [0, 0, 0, 0, 0]
+
+  function resolveIntensityLevel(day, maxCount) {
+    const count = Math.max(0, Number(day?.count) || 0)
+    const reported = Number(day?.level)
+    if (count === 0) return 0
+    if (Number.isInteger(reported) && reported >= 1 && reported <= 4) {
+      return reported
+    }
+    if (maxCount <= 1) return 4
+    const ratio = count / maxCount
+    if (ratio <= 0.25) return 1
+    if (ratio <= 0.5) return 2
+    if (ratio <= 0.75) return 3
+    return 4
+  }
+
+  function applyLegendHighlight(level) {
+    if (!currentGridEl) return
+    if (level === null || level === undefined) {
+      delete currentGridEl.dataset.highlightLevel
+      if (dayReadout && currentDefaultReadout) dayReadout.textContent = currentDefaultReadout
+      return
+    }
+    currentGridEl.dataset.highlightLevel = String(level)
+    const matchCount = currentLevelCounts[level] || 0
+    const tierLabel = INTENSITY_LABELS[level] || 'Activity'
+    if (dayReadout) {
+      dayReadout.textContent = `${tierLabel} · ${matchCount} ${matchCount === 1 ? 'day' : 'days'} in ${currentPeriodText}`
+    }
+  }
+
+  function syncLegendPressedState() {
+    legendButtons.forEach((btn) => {
+      const btnLevel = Number(btn.dataset.level)
+      btn.setAttribute('aria-pressed', String(pinnedLegendLevel === btnLevel))
+    })
+  }
+
+  legendButtons.forEach((btn) => {
+    const level = Number(btn.dataset.level)
+    btn.addEventListener('mouseenter', () => {
+      if (pinnedLegendLevel === null) applyLegendHighlight(level)
+    })
+    btn.addEventListener('focus', () => {
+      if (pinnedLegendLevel === null) applyLegendHighlight(level)
+    })
+    btn.addEventListener('mouseleave', () => {
+      if (pinnedLegendLevel === null) applyLegendHighlight(null)
+    })
+    btn.addEventListener('blur', () => {
+      if (pinnedLegendLevel === null) applyLegendHighlight(null)
+    })
+    btn.addEventListener('click', () => {
+      pinnedLegendLevel = pinnedLegendLevel === level ? null : level
+      syncLegendPressedState()
+      applyLegendHighlight(pinnedLegendLevel)
+    })
+  })
 
   const tooltip = document.createElement('div')
   tooltip.className = 'gh-tooltip'
@@ -514,10 +582,14 @@ function initGithubWidget() {
   tooltip.dataset.visible = 'false'
   tooltip.hidden = true
 
+  const tooltipSwatch = document.createElement('span')
+  tooltipSwatch.className = 'gh-cell gh-tooltip-swatch'
+  tooltipSwatch.setAttribute('aria-hidden', 'true')
   const tooltipCount = document.createElement('strong')
   tooltipCount.className = 'gh-tooltip-count'
   const tooltipDate = document.createElement('span')
   tooltipDate.className = 'gh-tooltip-date'
+  tooltip.appendChild(tooltipSwatch)
   tooltip.appendChild(tooltipCount)
   tooltip.appendChild(tooltipDate)
   document.body.appendChild(tooltip)
@@ -533,17 +605,21 @@ function initGithubWidget() {
     tooltip.hidden = true
   }
 
-  function showTooltip(cell, count, formattedDate) {
+  function showTooltip(cell, count, formattedDate, level, intensity) {
     if (activeCell && activeCell !== cell) {
       activeCell.removeAttribute('aria-describedby')
     }
     activeCell = cell
     cell.setAttribute('aria-describedby', tooltip.id)
 
+    tooltipSwatch.dataset.level = String(level)
+    tooltipSwatch.dataset.intensity = intensity
     tooltipCount.textContent =
       count === 0 ? 'No contributions' : `${count} ${count === 1 ? 'contribution' : 'contributions'}`
     tooltipDate.textContent = `on ${formattedDate}`
     tooltip.dataset.active = String(count > 0)
+    tooltip.dataset.level = String(level)
+    tooltip.dataset.intensity = intensity
     tooltip.hidden = false
 
     const cellRect = cell.getBoundingClientRect()
@@ -571,7 +647,14 @@ function initGithubWidget() {
   window.addEventListener('resize', hideTooltip)
   calendarWrap?.addEventListener('scroll', hideTooltip, { passive: true })
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') hideTooltip()
+    if (event.key === 'Escape') {
+      hideTooltip()
+      if (pinnedLegendLevel !== null) {
+        pinnedLegendLevel = null
+        syncLegendPressedState()
+        applyLegendHighlight(null)
+      }
+    }
   })
   document.addEventListener('pointerdown', (event) => {
     if (activeCell && !event.target?.closest?.('.gh-cell')) hideTooltip()
@@ -629,6 +712,9 @@ function initGithubWidget() {
   function renderCalendar(days, selectedYear, totalContributions) {
     if (!calendarWrap) return
     hideTooltip()
+    pinnedLegendLevel = null
+    syncLegendPressedState()
+    currentGridEl = null
     calendarWrap.textContent = ''
 
     const periodText = selectedYear === 'last' ? 'the last 12 months' : selectedYear
@@ -636,6 +722,10 @@ function initGithubWidget() {
       totalContributions === 1
         ? `1 contribution in ${periodText} · hover a day to inspect`
         : `${totalContributions.toLocaleString('en-US')} contributions in ${periodText} · hover a day to inspect`
+
+    currentPeriodText = periodText
+    currentDefaultReadout = defaultReadout
+    currentLevelCounts = [0, 0, 0, 0, 0]
 
     if (dayReadout) dayReadout.textContent = defaultReadout
 
@@ -690,6 +780,7 @@ function initGithubWidget() {
     grid.className = 'gh-grid'
     grid.setAttribute('role', 'grid')
     grid.setAttribute('aria-label', `GitHub contributions for ${periodText}`)
+    currentGridEl = grid
 
     for (let i = 0; i < leadingBlank; i += 1) {
       const spacer = document.createElement('span')
@@ -698,14 +789,24 @@ function initGithubWidget() {
       grid.appendChild(spacer)
     }
 
+    const maxCount = days.reduce((max, item) => Math.max(max, Number(item.count) || 0), 0)
+
     days.forEach((day) => {
       const cell = document.createElement('button')
       cell.type = 'button'
       cell.className = 'gh-cell'
-      cell.dataset.level = String(Math.max(0, Math.min(4, Number(day.level) || 0)))
+
+      const count = Math.max(0, Number(day.count) || 0)
+      const level = resolveIntensityLevel(day, maxCount)
+      const intensity = INTENSITY_TIERS[level] || 'none'
+      currentLevelCounts[level] += 1
+
+      cell.dataset.level = String(level)
+      cell.dataset.intensity = intensity
+      cell.dataset.count = String(count)
+      if (typeof day.date === 'string') cell.dataset.date = day.date
 
       const formattedDate = formatCalendarDate(day.date)
-      const count = Number(day.count) || 0
       const label =
         count === 0
           ? `No contributions on ${formattedDate}`
@@ -715,7 +816,7 @@ function initGithubWidget() {
 
       const inspectDay = () => {
         if (dayReadout) dayReadout.textContent = label
-        showTooltip(cell, count, formattedDate)
+        showTooltip(cell, count, formattedDate, level, intensity)
       }
       cell.addEventListener('mouseenter', inspectDay)
       cell.addEventListener('focus', inspectDay)
@@ -726,7 +827,11 @@ function initGithubWidget() {
       cell.addEventListener('blur', () => {
         if (activeCell === cell) {
           hideTooltip()
-          if (dayReadout) dayReadout.textContent = defaultReadout
+          if (pinnedLegendLevel !== null) {
+            applyLegendHighlight(pinnedLegendLevel)
+          } else if (dayReadout) {
+            dayReadout.textContent = defaultReadout
+          }
         }
       })
       grid.appendChild(cell)
@@ -734,7 +839,11 @@ function initGithubWidget() {
 
     grid.addEventListener('mouseleave', () => {
       hideTooltip()
-      if (dayReadout) dayReadout.textContent = defaultReadout
+      if (pinnedLegendLevel !== null) {
+        applyLegendHighlight(pinnedLegendLevel)
+      } else if (dayReadout) {
+        dayReadout.textContent = defaultReadout
+      }
     })
 
     container.appendChild(monthsRow)
